@@ -2,6 +2,7 @@ import type { OpenClawConfig } from "../config/config.js";
 import { resolveUserTimezone } from "../agents/date-time.js";
 import { normalizeChatType } from "../channels/chat-type.js";
 import { resolveSenderLabel, type SenderLabelParams } from "../channels/sender-label.js";
+import { getInputTrustBoundary } from "../security/input-trust-boundary.js";
 
 export type AgentEnvelopeParams = {
   channel: string;
@@ -224,10 +225,19 @@ export function formatInboundEnvelope(params: {
   previousTimestamp?: number | Date;
   envelope?: EnvelopeFormatOptions;
 }): string {
+  const itb = getInputTrustBoundary();
   const chatType = normalizeChatType(params.chatType);
   const isDirect = !chatType || chatType === "direct";
+
+  // Process user message through Input Trust Boundary
+  const processedBody = itb.processUserMessage(params.body, {
+    channel: params.channel,
+    senderId: params.from,
+    isGroup: !isDirect,
+  });
+
   const resolvedSender = params.senderLabel?.trim() || resolveSenderLabel(params.sender ?? {});
-  const body = !isDirect && resolvedSender ? `${resolvedSender}: ${params.body}` : params.body;
+  const body = !isDirect && resolvedSender ? `${resolvedSender}: ${processedBody}` : processedBody;
   return formatAgentEnvelope({
     channel: params.channel,
     from: params.from,
@@ -268,11 +278,20 @@ export function formatThreadStarterEnvelope(params: {
   body: string;
   envelope?: EnvelopeFormatOptions;
 }): string {
+  const itb = getInputTrustBoundary();
+
+  // Process thread starter through Input Trust Boundary
+  const processedBody = itb.processUserMessage(params.body, {
+    channel: params.channel,
+    senderId: params.author,
+    isGroup: true, // Thread starters are always in group context
+  });
+
   return formatAgentEnvelope({
     channel: params.channel,
     from: params.author,
     timestamp: params.timestamp,
     envelope: params.envelope,
-    body: params.body,
+    body: processedBody,
   });
 }

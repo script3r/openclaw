@@ -1,5 +1,6 @@
 import type { SessionManager } from "@mariozechner/pi-coding-agent";
 import { getGlobalHookRunner } from "../plugins/hook-runner-global.js";
+import { getInputTrustBoundary } from "../security/input-trust-boundary.js";
 import { installSessionToolResultGuard } from "./session-tool-result-guard.js";
 
 export type GuardedSessionManager = SessionManager & {
@@ -23,27 +24,43 @@ export function guardSessionManager(
     return sessionManager as GuardedSessionManager;
   }
 
+  const itb = getInputTrustBoundary();
   const hookRunner = getGlobalHookRunner();
-  const transform = hookRunner?.hasHooks("tool_result_persist")
-    ? // oxlint-disable-next-line typescript/no-explicit-any
-      (message: any, meta: { toolCallId?: string; toolName?: string; isSynthetic?: boolean }) => {
-        const out = hookRunner.runToolResultPersist(
-          {
-            toolName: meta.toolName,
-            toolCallId: meta.toolCallId,
-            message,
-            isSynthetic: meta.isSynthetic,
-          },
-          {
-            agentId: opts?.agentId,
-            sessionKey: opts?.sessionKey,
-            toolName: meta.toolName,
-            toolCallId: meta.toolCallId,
-          },
-        );
-        return out?.message ?? message;
-      }
-    : undefined;
+
+  // Transform function that processes ALL tool results through ITB
+  const transform = (
+    // oxlint-disable-next-line typescript/no-explicit-any
+    message: any,
+    meta: { toolCallId?: string; toolName?: string; isSynthetic?: boolean },
+  ) => {
+    // Step 1: Process through Input Trust Boundary (always applied)
+    const processed = itb.processToolResult(message, {
+      toolName: meta.toolName,
+      toolCallId: meta.toolCallId,
+      sessionKey: opts?.sessionKey,
+    });
+
+    // Step 2: Apply user hooks if present
+    if (hookRunner?.hasHooks("tool_result_persist")) {
+      const out = hookRunner.runToolResultPersist(
+        {
+          toolName: meta.toolName,
+          toolCallId: meta.toolCallId,
+          message: processed,
+          isSynthetic: meta.isSynthetic,
+        },
+        {
+          agentId: opts?.agentId,
+          sessionKey: opts?.sessionKey,
+          toolName: meta.toolName,
+          toolCallId: meta.toolCallId,
+        },
+      );
+      return out?.message ?? processed;
+    }
+
+    return processed;
+  };
 
   const guard = installSessionToolResultGuard(sessionManager, {
     transformToolResultForPersistence: transform,
